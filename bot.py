@@ -60,6 +60,9 @@ def init_db():
           status TEXT NOT NULL DEFAULT 'open');
         CREATE TABLE IF NOT EXISTS reactions(message_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
           emoji TEXT NOT NULL, PRIMARY KEY(message_id,user_id));
+        CREATE TABLE IF NOT EXISTS alias_threads(
+          sender INTEGER NOT NULL, recipient INTEGER NOT NULL, alias TEXT NOT NULL,
+          PRIMARY KEY(sender,recipient));
         """)
 
 def ensure_user(uid):
@@ -137,7 +140,15 @@ async def send_anonymous(message: Message, sender: int, recipient: int, alias=No
         if c.execute("SELECT 1 FROM blocks WHERE owner=? AND blocked=?", (recipient, sender)).fetchone():
             await message.answer("امکان ارسال پیام به این کاربر وجود نداره.")
             return
-        alias = alias or random.choice(ALIASES)
+        if alias is None:
+            thread = c.execute("SELECT alias FROM alias_threads WHERE sender=? AND recipient=?",
+                               (sender, recipient)).fetchone()
+            if thread:
+                alias = thread["alias"]
+            else:
+                alias = random.choice(ALIASES)
+                c.execute("INSERT OR IGNORE INTO alias_threads(sender,recipient,alias) VALUES(?,?,?)",
+                          (sender, recipient, alias))
         cur = c.execute(
             "INSERT INTO messages(sender,recipient,alias,created,body) VALUES(?,?,?,?,?)",
             (sender, recipient, alias, time.time(), (message.text or message.caption or "پیام چندرسانه‌ای")[:500])
@@ -283,9 +294,10 @@ async def seen(q: CallbackQuery):
     mid = int(q.data.split(":")[1])
     with connect() as c:
         row = c.execute("SELECT * FROM messages WHERE id=? AND recipient=?", (mid, q.from_user.id)).fetchone()
-        if row:
+        first_view = bool(row and row["state"] == "pending")
+        if first_view:
             c.execute("UPDATE messages SET state='seen' WHERE id=?", (mid,))
-    if row:
+    if first_view:
         try:
             await bot.send_message(row["sender"], "👀 پیامت دیده شد!")
         except TelegramAPIError:
@@ -465,8 +477,17 @@ async def handle_message(message: Message):
             if not 2 <= len(options) <= 10:
                 await message.answer("باید بین ۲ تا ۱۰ گزینه وارد کنی.")
                 return
-            await bot.send_poll(uid, stage["question"], options, is_anonymous=True)
-            await message.answer("نظرسنجی ناشناس ساخته شد. می‌تونی اون رو فوروارد یا منتشر کنی.")
+            with connect() as c:
+                ids = [r["id"] for r in c.execute("SELECT id FROM users WHERE enabled=1").fetchall()]
+            sent_count = 0
+            for target_id in ids:
+                try:
+                    await bot.send_poll(target_id, stage["question"], options, is_anonymous=True)
+                    sent_count += 1
+                    await asyncio.sleep(0.04)
+                except TelegramAPIError:
+                    continue
+            await message.answer(f"✅ نظرسنجی ناشناس برای {sent_count} کاربر ارسال شد.")
             return
     task = waiting.pop(uid, None)
     if not task:
