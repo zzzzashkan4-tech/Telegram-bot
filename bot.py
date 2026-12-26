@@ -82,7 +82,7 @@ def main_keyboard():
         [("🔗 لینک من و QR", "my_link"), ("📊 آمار من", "stats")],
         [("🎨 موضوع لینک", "topic"), ("🔄 تغییر لینک", "change_link")],
         [("🔔 روشن/خاموش کردن دریافت", "toggle"), ("✏️ متن خوش‌آمد", "welcome")],
-        [("💡 سؤال روز", "daily"), ("🗳 نظرسنجی", "poll_help")],
+        [("💡 سؤال روز", "daily")],
     ])
 
 def admin_keyboard():
@@ -91,7 +91,7 @@ def admin_keyboard():
         [("🔗 لینک من و QR", "my_link"), ("📊 آمار من", "stats")],
         [("🎨 موضوع لینک", "topic"), ("🔄 تغییر لینک", "change_link")],
         [("🔔 روشن/خاموش کردن دریافت", "toggle"), ("✏️ متن خوش‌آمد", "welcome")],
-        [("💡 سؤال روز", "daily"), ("🗳 نظرسنجی", "poll_help")],
+        [("💡 سؤال روز", "daily"), ("🗳 ساخت نظرسنجی", "poll_help")],
         [("🛠 پنل مدیریت", "admin_panel"), ("🚩 گزارش‌ها", "admin_reports")],
         [("📢 راهنمای پیام همگانی", "admin_broadcast")],
     ])
@@ -259,6 +259,9 @@ async def daily(q: CallbackQuery):
 
 @dp.callback_query(F.data == "poll_help")
 async def poll_help(q: CallbackQuery):
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("⛔️ فقط مدیر می‌تونه نظرسنجی بسازه.", show_alert=True)
+        return
     poll_setup[q.from_user.id] = "question"
     await q.message.answer("🗳 سؤال نظرسنجی رو بفرست. بعدش گزینه‌ها رو در یک پیام جدا با ویرگول جدا کن.\nلغو: /cancel")
     await q.answer()
@@ -447,6 +450,10 @@ async def handle_message(message: Message):
         await message.answer("متن خوش‌آمد ذخیره شد ✨", reply_markup=home_keyboard(uid))
         return
     if uid in poll_setup:
+        if uid != ADMIN_ID:
+            poll_setup.pop(uid, None)
+            await message.answer("⛔️ ساخت نظرسنجی فقط برای مدیر فعاله.")
+            return
         stage = poll_setup[uid]
         if stage == "question":
             poll_setup[uid] = {"question": (message.text or "نظرسنجی")[:250]}
