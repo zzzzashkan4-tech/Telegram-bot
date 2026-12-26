@@ -85,6 +85,20 @@ def main_keyboard():
         [("💡 سؤال روز", "daily"), ("🗳 نظرسنجی", "poll_help")],
     ])
 
+def admin_keyboard():
+    # مدیر امکانات عادی خودش را دارد و ابزارهای مدیریتی جداگانه هم می‌بیند.
+    return keyboard([
+        [("🔗 لینک من و QR", "my_link"), ("📊 آمار من", "stats")],
+        [("🎨 موضوع لینک", "topic"), ("🔄 تغییر لینک", "change_link")],
+        [("🔔 روشن/خاموش کردن دریافت", "toggle"), ("✏️ متن خوش‌آمد", "welcome")],
+        [("💡 سؤال روز", "daily"), ("🗳 نظرسنجی", "poll_help")],
+        [("🛠 پنل مدیریت", "admin_panel"), ("🚩 گزارش‌ها", "admin_reports")],
+        [("📢 راهنمای پیام همگانی", "admin_broadcast")],
+    ])
+
+def home_keyboard(uid):
+    return admin_keyboard() if uid == ADMIN_ID else main_keyboard()
+
 async def link_for(uid):
     u = ensure_user(uid)
     me = await bot.get_me()
@@ -94,7 +108,7 @@ async def send_home(message):
     await message.answer(
         "سلام! به پیام‌ناشناس خوش اومدی 💌\n"
         "لینک اختصاصی‌ات رو بساز و هرجا خواستی به اشتراک بذار.",
-        reply_markup=main_keyboard()
+        reply_markup=home_keyboard(message.from_user.id)
     )
 
 async def deliver_copy(message: Message, recipient: int, controls=None):
@@ -160,7 +174,7 @@ async def start(message: Message):
             await send_home(message)
             return
         if target["id"] == message.from_user.id:
-            await message.answer("این لینک خودته 😄", reply_markup=main_keyboard())
+            await message.answer("این لینک خودته 😄", reply_markup=home_keyboard(message.from_user.id))
             return
         if not target["enabled"]:
             await message.answer("صاحب این لینک فعلاً دریافت پیام رو خاموش کرده 🔕")
@@ -180,7 +194,7 @@ async def cancel(message: Message):
     editing.discard(message.from_user.id)
     welcome_editing.discard(message.from_user.id)
     poll_setup.pop(message.from_user.id, None)
-    await message.answer("لغو شد.", reply_markup=main_keyboard())
+    await message.answer("لغو شد.", reply_markup=home_keyboard(uid))
 
 @dp.callback_query(F.data == "my_link")
 async def my_link(q: CallbackQuery):
@@ -344,7 +358,57 @@ async def admin(message: Message):
         msgs = c.execute("SELECT COUNT(*) n FROM messages").fetchone()["n"]
         reports = c.execute("SELECT COUNT(*) n FROM reports WHERE status='open'").fetchone()["n"]
     await message.answer(f"🛠 پنل مدیر\n👥 کاربران: {users}\n💌 پیام‌ها: {msgs}\n🚩 گزارش‌های باز: {reports}\n"
-                         "برای پیام همگانی: /broadcast متن")
+                         "برای ارسال همگانی از /broadcast متن استفاده کن.", reply_markup=admin_keyboard())
+
+@dp.callback_query(F.data == "admin_panel")
+async def admin_panel_button(q: CallbackQuery):
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("⛔️ دسترسی مدیر ندارید.", show_alert=True)
+        return
+    with connect() as c:
+        users = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+        msgs = c.execute("SELECT COUNT(*) n FROM messages").fetchone()["n"]
+        reports = c.execute("SELECT COUNT(*) n FROM reports WHERE status='open'").fetchone()["n"]
+    await q.message.answer(f"🛠 پنل مدیریت\n👥 کاربران: {users}\n💌 پیام‌ها: {msgs}\n🚩 گزارش‌های باز: {reports}\n"
+                           "برای پیام همگانی: /broadcast متن", reply_markup=admin_keyboard())
+    await q.answer()
+
+@dp.callback_query(F.data == "admin_reports")
+async def admin_reports(q: CallbackQuery):
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("⛔️ دسترسی مدیر ندارید.", show_alert=True)
+        return
+    with connect() as c:
+        rows = c.execute("SELECT id, message_id, reporter FROM reports WHERE status='open' ORDER BY created DESC LIMIT 15").fetchall()
+    if not rows:
+        await q.message.answer("✅ گزارشی برای بررسی وجود نداره.")
+    else:
+        for row in rows:
+            await q.message.answer(
+                f"🚩 گزارش #{row['id']}\nشناسه پیام: {row['message_id']}\nگزارش‌دهنده: {row['reporter']}",
+                reply_markup=keyboard([[("✅ بستن گزارش", f"reportclose:{row['id']}")]])
+            )
+    await q.answer()
+
+@dp.callback_query(F.data.startswith("reportclose:"))
+async def close_report(q: CallbackQuery):
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("⛔️ دسترسی مدیر ندارید.", show_alert=True)
+        return
+    rid = int(q.data.split(":")[1])
+    with connect() as c:
+        cur = c.execute("UPDATE reports SET status='closed' WHERE id=? AND status='open'", (rid,))
+    await q.answer("گزارش بسته شد ✅" if cur.rowcount else "گزارش پیدا نشد یا قبلاً بسته شده.", show_alert=True)
+    if cur.rowcount:
+        await q.message.edit_reply_markup(reply_markup=None)
+
+@dp.callback_query(F.data == "admin_broadcast")
+async def admin_broadcast_help(q: CallbackQuery):
+    if q.from_user.id != ADMIN_ID:
+        await q.answer("⛔️ دسترسی مدیر ندارید.", show_alert=True)
+        return
+    await q.message.answer("برای ارسال پیام همگانی این دستور رو بفرست:\n/broadcast متن پیام")
+    await q.answer()
 
 @dp.message(Command("broadcast"))
 async def broadcast(message: Message):
