@@ -194,7 +194,7 @@ async def cancel(message: Message):
     editing.discard(message.from_user.id)
     welcome_editing.discard(message.from_user.id)
     poll_setup.pop(message.from_user.id, None)
-    await message.answer("لغو شد.", reply_markup=home_keyboard(uid))
+    await message.answer("لغو شد.", reply_markup=home_keyboard(message.from_user.id))
 
 @dp.callback_query(F.data == "my_link")
 async def my_link(q: CallbackQuery):
@@ -444,7 +444,7 @@ async def handle_message(message: Message):
             return
         with connect() as c:
             c.execute("UPDATE users SET welcome=? WHERE id=?", (text[:500], uid))
-        await message.answer("متن خوش‌آمد ذخیره شد ✨", reply_markup=main_keyboard())
+        await message.answer("متن خوش‌آمد ذخیره شد ✨", reply_markup=home_keyboard(uid))
         return
     if uid in poll_setup:
         stage = poll_setup[uid]
@@ -464,7 +464,7 @@ async def handle_message(message: Message):
     task = waiting.pop(uid, None)
     if not task:
         await message.answer("برای شروع از دکمه‌های منو استفاده کن یا لینک ناشناس کسی رو باز کن. 💌",
-                             reply_markup=main_keyboard())
+                             reply_markup=home_keyboard(uid))
         return
     if task["kind"] in ("new", "reply"):
         await send_anonymous(message, uid, task["recipient"], task.get("alias"))
